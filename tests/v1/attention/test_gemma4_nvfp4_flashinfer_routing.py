@@ -32,19 +32,26 @@ def _clear_knobs(monkeypatch):
     yield
 
 
-def _mock_vllm_config(*, backend=None, cache_dtype="nvfp4",
-                      head_dim=256, global_head_dim=512):
+def _mock_vllm_config(
+    *, backend=None, cache_dtype="nvfp4", head_dim=256, global_head_dim=512
+):
     return SimpleNamespace(
-        attention_config=SimpleNamespace(backend=backend,
-                                         flash_attn_version=None),
-        cache_config=SimpleNamespace(cache_dtype=cache_dtype,
-                                     kv_cache_dtype_skip_layers=None),
+        attention_config=SimpleNamespace(backend=backend, flash_attn_version=None),
+        cache_config=SimpleNamespace(
+            cache_dtype=cache_dtype, kv_cache_dtype_skip_layers=None
+        ),
         model_config=SimpleNamespace(
             hf_text_config=SimpleNamespace(
-                head_dim=head_dim, global_head_dim=global_head_dim,
-                layer_types=["sliding_attention", "sliding_attention",
-                             "sliding_attention", "sliding_attention",
-                             "sliding_attention", "full_attention"],
+                head_dim=head_dim,
+                global_head_dim=global_head_dim,
+                layer_types=[
+                    "sliding_attention",
+                    "sliding_attention",
+                    "sliding_attention",
+                    "sliding_attention",
+                    "sliding_attention",
+                    "full_attention",
+                ],
             )
         ),
     )
@@ -57,6 +64,7 @@ class _FakePlatform:
     def __init__(self, capability):
         self._cap = capability
         from vllm.platforms import current_platform as real
+
         self._real = real
 
     def is_cuda(self):
@@ -77,17 +85,18 @@ def fake_cc(monkeypatch):
     def _set(capability):
         import vllm.platforms as platforms_mod
         import vllm.v1.attention.backends.fa_utils as fa_utils_mod
+
         fake = _FakePlatform(capability)
-        monkeypatch.setattr(platforms_mod, "current_platform", fake,
-                            raising=False)
-        monkeypatch.setattr(fa_utils_mod, "is_fa_version_supported",
-                            lambda v: False)
+        monkeypatch.setattr(platforms_mod, "current_platform", fake, raising=False)
+        monkeypatch.setattr(fa_utils_mod, "is_fa_version_supported", lambda v: False)
         return fake
+
     return _set
 
 
 def _gemma4_route(vllm_config):
     from vllm.model_executor.models.config import Gemma4Config
+
     Gemma4Config.verify_and_update_config(vllm_config)
     return vllm_config.attention_config.backend
 

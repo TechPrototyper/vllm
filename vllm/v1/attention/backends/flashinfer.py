@@ -1402,9 +1402,7 @@ class FlashInferMetadataBuilder(AttentionMetadataBuilder[FlashInferMetadata]):
                 group_window_left = -1
             else:
                 maybe_wrapper = self._get_prefill_wrapper()
-                assert isinstance(
-                    maybe_wrapper, BatchPrefillWithPagedKVCacheWrapper
-                )
+                assert isinstance(maybe_wrapper, BatchPrefillWithPagedKVCacheWrapper)
                 wrapper = maybe_wrapper
                 custom_mask = None
                 group_causal = True
@@ -1413,9 +1411,7 @@ class FlashInferMetadataBuilder(AttentionMetadataBuilder[FlashInferMetadata]):
                 qo_indptr=group_qo_indptr,
                 paged_kv_indptr=group_kv_indptr,
                 paged_kv_indices=group_kv_indices,
-                paged_kv_last_page_len=paged_kv_last_page_len_prefill_cpu[
-                    req_indices
-                ],
+                paged_kv_last_page_len=paged_kv_last_page_len_prefill_cpu[req_indices],
                 num_qo_heads=self.num_qo_heads,
                 num_kv_heads=self.num_kv_heads,
                 head_dim_qk=self.head_dim,
@@ -1763,7 +1759,9 @@ class FlashInferMetadataBuilder(AttentionMetadataBuilder[FlashInferMetadata]):
                     # use FP8 o_data_type so the wrapper matches the
                     # FP8 output buffer allocated in forward().
                     o_dtype = (
-                        FP8_DTYPE if (self.is_kvcache_nvfp4 and not self.use_fa2_nvfp4_kv) else self.model_config.dtype
+                        FP8_DTYPE
+                        if (self.is_kvcache_nvfp4 and not self.use_fa2_nvfp4_kv)
+                        else self.model_config.dtype
                     )
                     if prefill_mm_spans is not None:
                         assert seq_lens_cpu is not None
@@ -1843,7 +1841,9 @@ class FlashInferMetadataBuilder(AttentionMetadataBuilder[FlashInferMetadata]):
                 # use FP8 o_data_type so the wrapper matches the
                 # FP8 output buffer allocated in forward().
                 o_dtype = (
-                    FP8_DTYPE if (self.is_kvcache_nvfp4 and not self.use_fa2_nvfp4_kv) else self.model_config.dtype
+                    FP8_DTYPE
+                    if (self.is_kvcache_nvfp4 and not self.use_fa2_nvfp4_kv)
+                    else self.model_config.dtype
                 )
                 fast_plan_decode(
                     decode_wrapper,
@@ -1914,8 +1914,7 @@ class FlashInferImpl(AttentionImpl):
         self.kv_cache_dtype = kv_cache_dtype
         self.is_kvcache_nvfp4 = kv_cache_dtype == "nvfp4"
         self.use_fa2_nvfp4_kv = (
-            self.is_kvcache_nvfp4
-            and current_platform.is_device_capability_family(120)
+            self.is_kvcache_nvfp4 and current_platform.is_device_capability_family(120)
         )
         self.fp4_data_dim = head_size // 2 if self.is_kvcache_nvfp4 else 0
         # Two-pass VO split factor for head_size > 256 (Gemma 4 D=512); 1
@@ -2318,9 +2317,7 @@ class FlashInferImpl(AttentionImpl):
                         for group in mm_groups:
                             if group.wrapper._custom_mask_buf is None:
                                 assert group.wrapper._causal
-                                assert (
-                                    group.wrapper._window_left == self.window_left
-                                )
+                                assert group.wrapper._window_left == self.window_left
                             else:
                                 assert not group.wrapper._causal
                                 assert group.wrapper._window_left == -1
@@ -2383,9 +2380,7 @@ class FlashInferImpl(AttentionImpl):
                                     out=group_out,
                                     kv_cache_sf=kv_cache_sf,
                                 )
-                            out_prefill.index_copy_(
-                                0, group.token_indices, group_out
-                            )
+                            out_prefill.index_copy_(0, group.token_indices, group_out)
                     elif self.vo_split > 1:
                         # head_size > 256: run ceil(head_size/256) passes,
                         # each over a head-dim slice of the 512-wide V cache,

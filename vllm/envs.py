@@ -1611,9 +1611,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # head_dim_vo=256) through the FlashInfer FA2 asymmetric paged kernel
     # instead of forcing TRITON_ATTN. Default-on for nvfp4 KV; "0" is the
     # escape hatch back to the Triton fallback.
-    "VLLM_NVFP4_KV_VOSPLIT": lambda: bool(
-        int(os.getenv("VLLM_NVFP4_KV_VOSPLIT", "1"))
-    ),
+    "VLLM_NVFP4_KV_VOSPLIT": lambda: bool(int(os.getenv("VLLM_NVFP4_KV_VOSPLIT", "1"))),
     # Let the FlashInfer backend serve mm-prefix LMs (Gemma 3 / Gemma 4
     # multimodal): image-token spans attend bidirectionally via FA2
     # packed custom masks on a second prefill wrapper; text requests

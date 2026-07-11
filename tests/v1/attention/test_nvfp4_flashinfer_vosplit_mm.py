@@ -38,10 +38,10 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.parametrize(
     "head_size,is_nvfp4,expected",
     [
-        (256, True, 1),   # uniform Gemma 3 head — single pass
+        (256, True, 1),  # uniform Gemma 3 head — single pass
         (128, True, 1),
         (256, False, 1),
-        (512, True, 2),   # Gemma 4 global head — two (qk=512, vo=256) passes
+        (512, True, 2),  # Gemma 4 global head — two (qk=512, vo=256) passes
         (512, False, 2),  # the split is dtype-independent
     ],
 )
@@ -75,10 +75,7 @@ def test_mm_mask_pure_causal_no_span():
     # No window, no spans -> strict lower-triangular causal mask.
     m = _mask(-1, [4], [4], [[]])
     expected = torch.tensor(
-        [[1, 0, 0, 0],
-         [1, 1, 0, 0],
-         [1, 1, 1, 0],
-         [1, 1, 1, 1]],
+        [[1, 0, 0, 0], [1, 1, 0, 0], [1, 1, 1, 0], [1, 1, 1, 1]],
         dtype=torch.bool,
     )
     assert torch.equal(m, expected)
@@ -90,10 +87,12 @@ def test_mm_mask_span_is_bidirectional():
     # everything outside the span stays causal.
     m = _mask(-1, [4], [4], [[(1, 2)]])
     expected = torch.tensor(
-        [[1, 0, 0, 0],
-         [1, 1, 1, 0],   # q=1 now sees k=2 (forward, in-span)
-         [1, 1, 1, 0],
-         [1, 1, 1, 1]],
+        [
+            [1, 0, 0, 0],
+            [1, 1, 1, 0],  # q=1 now sees k=2 (forward, in-span)
+            [1, 1, 1, 0],
+            [1, 1, 1, 1],
+        ],
         dtype=torch.bool,
     )
     assert torch.equal(m, expected)
@@ -106,10 +105,12 @@ def test_mm_mask_sliding_window_ands_with_causal():
     # causal. No spans.
     m = _mask(1, [4], [4], [[]])
     expected = torch.tensor(
-        [[1, 0, 0, 0],
-         [1, 1, 0, 0],
-         [0, 1, 1, 0],   # k=0 is outside the window for q=2
-         [0, 0, 1, 1]],
+        [
+            [1, 0, 0, 0],
+            [1, 1, 0, 0],
+            [0, 1, 1, 0],  # k=0 is outside the window for q=2
+            [0, 0, 1, 1],
+        ],
         dtype=torch.bool,
     )
     assert torch.equal(m, expected)
@@ -120,9 +121,9 @@ def test_mm_mask_span_overrides_window():
     # window_left=-1), and an in-span pair must survive even when the window
     # would have excluded it: q=3,k=1 are >window apart but both in span.
     m = _mask(1, [4], [4], [[(1, 3)]])
-    assert m[3, 1]                       # span overrides the window
-    assert m[1, 3]                       # and is bidirectional
-    assert not m[3, 0]                   # k=0 outside span and window -> off
+    assert m[3, 1]  # span overrides the window
+    assert m[1, 3]  # and is bidirectional
+    assert not m[3, 0]  # k=0 outside span and window -> off
 
 
 def test_mm_mask_with_context_offset():
@@ -131,8 +132,10 @@ def test_mm_mask_with_context_offset():
     m = _mask(-1, [2], [4], [[]])  # 2 new queries over a 4-long KV
     # q_abs = [2, 3], k_abs = [0,1,2,3]; causal k <= q
     expected = torch.tensor(
-        [[1, 1, 1, 0],   # q=2 sees k 0..2
-         [1, 1, 1, 1]],  # q=3 sees k 0..3
+        [
+            [1, 1, 1, 0],  # q=2 sees k 0..2
+            [1, 1, 1, 1],
+        ],  # q=3 sees k 0..3
         dtype=torch.bool,
     )
     assert torch.equal(m, expected)

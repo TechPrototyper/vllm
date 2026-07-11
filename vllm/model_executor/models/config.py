@@ -216,8 +216,6 @@ class Gemma4Config(VerifyAndUpdateConfig):
         if head_dim is None or global_head_dim is None or head_dim == global_head_dim:
             return
 
-        from vllm.v1.attention.backends.registry import AttentionBackendEnum
-
         # NVFP4 KV cache on consumer Blackwell (CC 12.x): the FlashInfer
         # FA2 asymmetric paged kernel handles head_dim_qk=512 /
         # head_dim_vo=256 directly (the campaign VO-split path), so route
@@ -227,6 +225,7 @@ class Gemma4Config(VerifyAndUpdateConfig):
         # backend. Returns before the FA4/Triton selection.
         import vllm.envs as envs
         from vllm.platforms import current_platform
+        from vllm.v1.attention.backends.registry import AttentionBackendEnum
 
         cache_config = vllm_config.cache_config
         if (
