@@ -7,6 +7,7 @@ from functools import cache
 import torch
 import torch.nn.functional as F
 from torch import nn
+from transformers import Qwen3Config
 
 from vllm.compilation.backends import set_model_tag
 from vllm.compilation.decorators import support_torch_compile
@@ -150,7 +151,7 @@ class DFlash2Qwen3DecoderLayer(DFlashQwen3DecoderLayer):
         self,
         vllm_config: VllmConfig,
         *,
-        config,
+        config: Qwen3Config,
         layer_idx: int,
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
