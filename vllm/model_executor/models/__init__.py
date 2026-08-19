@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from .interfaces import (
+    supports_multimodal_embeddings,
     HasInnerState,
     SupportsLoRA,
     SupportsMRoPE,
@@ -24,6 +25,7 @@ from .interfaces_base import (
 from .registry import ModelRegistry
 
 __all__ = [
+    "supports_multimodal_embeddings",
     "ModelRegistry",
     "VllmModelForPooling",
     "is_pooling_model",

@@ -1777,3 +1777,10 @@ def supports_encoder_cudagraph(
     model: type[object] | object,
 ) -> TypeIs[type[SupportsEncoderCudaGraph]] | TypeIs[SupportsEncoderCudaGraph]:
     return isinstance(model, SupportsEncoderCudaGraph)
+
+
+def supports_multimodal_embeddings(model) -> bool:
+    """Backport (sm121-Branch): minimaler Shim des upstream-Checks —
+    DFlash2-Speculator fragt damit ab, ob das Draft-Modell multimodale
+    Embeddings unterstuetzt. Upstream-Semantik: getattr-Flag-Check."""
+    return getattr(model, "supports_multimodal_embeddings", False)
