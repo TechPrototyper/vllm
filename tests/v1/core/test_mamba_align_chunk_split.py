@@ -80,6 +80,7 @@ def _split(
     request: Request,
     num_new_tokens: int,
     use_eagle: bool = True,
+    use_eagle_prefix_cache_hashing: bool = False,
     partial_hit: bool = False,
     num_prefill_checkpoint_blocks: int = 0,
 ) -> int:
@@ -87,6 +88,7 @@ def _split(
     stub = SimpleNamespace(
         cache_config=SimpleNamespace(block_size=MAMBA_BLOCK_SIZE),
         use_eagle=use_eagle,
+        use_eagle_prefix_cache_hashing=use_eagle_prefix_cache_hashing,
         max_num_scheduled_tokens=16384,
         scheduler_config=SimpleNamespace(long_prefill_token_threshold=0),
         # `prefix_match_unit` finer than the block size (#46384).
@@ -126,6 +128,17 @@ def test_internal_checkpoint_split(
         mamba_manager = manager.coordinator.single_type_managers[MAMBA_GROUP_ID]
         blocks = mamba_manager.req_to_blocks[request.request_id]
         assert all(not block.is_null for block in blocks)  # checkpoint + running state
+
+
+def test_successor_hashing_preserves_last_mamba_cache_boundary() -> None:
+    prompt_len = 2 * MAMBA_BLOCK_SIZE + 1
+    (request,) = create_requests(1, num_tokens=prompt_len, block_size=ATTN_BLOCK_SIZE)
+
+    assert _split(request, prompt_len) == MAMBA_BLOCK_SIZE
+    assert (
+        _split(request, prompt_len, use_eagle_prefix_cache_hashing=True)
+        == 2 * MAMBA_BLOCK_SIZE
+    )
 
 
 def _run_chunked_prefill(
