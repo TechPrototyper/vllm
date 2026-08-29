@@ -1412,6 +1412,28 @@ class FlashInferMetadataBuilder(AttentionMetadataBuilder[FlashInferMetadata]):
                     # forward run + V-scale handling as the causal FA2-NVFP4
                     # prefill. All other dtypes keep backend="auto".
                     noncausal_backend = "fa2" if self.use_fa2_nvfp4_kv else "auto"
+                    # Guard (jethac review, #53979): the shared plan passes
+                    # window_left unconditionally and FlashInfer applies the
+                    # window in-kernel regardless of mask mode, so a non-causal
+                    # FA2-NVFP4 wrapper with window_left >= 0 produces an
+                    # end-aligned left-only staircase no parity test has covered.
+                    # Not reachable by the validated arms (full-attention drafter,
+                    # window_left == -1); reachable by use_swa=True/layer_types=None
+                    # DFlash families (e.g. MiMo-V2.5-Pro-FP4-DFlash). Block it
+                    # until a kernel-parity test exists (symmetric-mask fix = own PR).
+                    if (
+                        noncausal_backend == "fa2"
+                        and self.window_left is not None
+                        and self.window_left >= 0
+                    ):
+                        raise NotImplementedError(
+                            "FA2 NVFP4-KV non-causal prefill with a sliding "
+                            "window (window_left >= 0) is not yet validated on "
+                            "consumer Blackwell: FlashInfer applies the window "
+                            "in-kernel regardless of mask mode, so causal=False + "
+                            "window_left>=0 is an unverified left-only staircase. "
+                            "Blocked pending a kernel-parity test."
+                        )
                     self._noncausal_prefill_wrapper = (
                         BatchPrefillWithPagedKVCacheWrapper(
                             self._get_workspace_buffer(),
