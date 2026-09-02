@@ -26,7 +26,7 @@ from vllm.logger import init_logger
 from vllm.v1.attention.backends.utils import NULL_BLOCK_ID
 from vllm.v1.core.block_pool import BlockPool
 from vllm.v1.core.kv_cache_manager import KVCacheBlocks
-from vllm.v1.core.kv_cache_utils import resolve_kv_cache_block_sizes
+from vllm.v1.core.kv_cache_utils import BlockHash, resolve_kv_cache_block_sizes
 from vllm.v1.core.sched.output import NewRequestData, SchedulerOutput
 from vllm.v1.kv_cache_interface import KVCacheConfig, MambaSpec
 from vllm.v1.outputs import KVConnectorOutput
@@ -71,6 +71,7 @@ class MooncakeStoreScheduler:
         )
         self.client = LookupKeyClient(vllm_config)
         self.kv_cache_config = kv_cache_config
+        self.use_eagle_prefix_cache_hashing = False
 
         # Align with the engine's own scheduler_block_size and hash_block_size.
         self._block_size, self._hash_block_size = resolve_kv_cache_block_sizes(
@@ -103,9 +104,46 @@ class MooncakeStoreScheduler:
         self._unfinished_requests: dict[str, tuple[Request, tuple[list[int], ...]]] = {}
         self._unfinished_request_ids: set[str] = set()
         self._finished_partial_tail_metas: dict[str, ReqMeta] = {}
+        # The final successor hash is known after this step's connector metadata
+        # is built, so carry its save metadata into the next scheduler step.
+        self._pending_finished_saves: dict[str, ReqMeta] = {}
 
     def bind_gpu_block_pool(self, gpu_block_pool: BlockPool) -> None:
         self._gpu_block_pool = gpu_block_pool
+
+    def _publishable_hashes(self, request: Request) -> list[BlockHash]:
+        if self.use_eagle_prefix_cache_hashing:
+            return request.block_hashes[: request.num_publishable_block_hashes]
+        return request.block_hashes
+
+    def _request_hashes_for_meta(
+        self,
+        request: Request,
+        load_spec: LoadSpec | None,
+    ) -> list[BlockHash]:
+        if load_spec is not None and load_spec.can_load:
+            return request.block_hashes
+        return self._publishable_hashes(request)
+
+    def _max_save_tokens(
+        self,
+        request: Request,
+        load_spec: LoadSpec | None = None,
+    ) -> int | None:
+        if (
+            not self.use_eagle_prefix_cache_hashing
+            or load_spec is not None
+            and load_spec.can_load
+        ):
+            return None
+        return request.num_publishable_block_hashes * self._hash_block_size
+
+    def _is_last_prefill_chunk(self, request_tracker: RequestTracker) -> bool:
+        """True once the tracker covers the block-aligned end of prefill."""
+        last_chunk_tokens_num = (
+            request_tracker.prefill_end_tokens // self._block_size * self._block_size
+        )
+        return request_tracker.token_len >= last_chunk_tokens_num
 
     def get_num_new_matched_tokens(
         self,
@@ -207,6 +245,11 @@ class MooncakeStoreScheduler:
         """Build connector metadata for this scheduler step."""
         is_consumer = self.kv_role == "kv_consumer"
         can_process_cached = not is_consumer or self.save_decode_cache
+        finished_save_metas = [
+            req_meta
+            for req_id in scheduler_output.finished_req_ids
+            if (req_meta := self._pending_finished_saves.pop(req_id, None)) is not None
+        ]
 
         for finished_req_id in scheduler_output.finished_req_ids:
             self.client.discard(finished_req_id)
@@ -217,6 +260,7 @@ class MooncakeStoreScheduler:
 
         preempted_ids = scheduler_output.preempted_req_ids or set()
         for req_id in preempted_ids:
+            self._pending_finished_saves.pop(req_id, None)
             self.load_specs.pop(req_id, None)
             if request_tracker := self._request_trackers.get(req_id):
                 request_tracker.reset()
@@ -226,6 +270,8 @@ class MooncakeStoreScheduler:
             self._unfinished_request_ids,
             preempted_ids,
         )
+        for req_meta in finished_save_metas:
+            meta.add_request(req_meta)
 
         # Handle new requests
         for request in scheduler_output.scheduled_new_reqs:
@@ -267,7 +313,9 @@ class MooncakeStoreScheduler:
                 # A consumer may write decode KV without becoming a prefill
                 # producer. Loads are still carried by the same metadata.
                 skip_save=is_consumer,
-                block_hashes=request_real.block_hashes,
+                block_hashes=self._request_hashes_for_meta(request_real, load_spec),
+                is_last_chunk=self._is_last_prefill_chunk(request_tracker),
+                max_save_tokens=self._max_save_tokens(request_real, load_spec),
             )
             if req_meta is not None:
                 meta.add_request(req_meta)
@@ -276,7 +324,12 @@ class MooncakeStoreScheduler:
         cached_reqs = scheduler_output.scheduled_cached_reqs
         if can_process_cached:
             for i, req_id in enumerate(cached_reqs.req_ids):
+                req_tuple = self._unfinished_requests.get(req_id)
+                if req_tuple is None:
+                    raise ValueError(f"Request {req_id} is not in _unfinished_requests")
                 new_block_ids = cached_reqs.new_block_ids[i]
+                if new_block_ids is None:
+                    new_block_ids = tuple([] for _ in req_tuple[1])
                 if new_block_ids:
                     new_block_ids = self.kv_cache_config.select_transfer_block_ids(
                         new_block_ids
@@ -289,8 +342,7 @@ class MooncakeStoreScheduler:
                         continue
                     new_block_ids = tuple(b.copy() for b in new_block_ids)
                     load_spec = self.load_specs.pop(req_id, None)
-                    request_tuple = self._unfinished_requests.get(req_id)
-                    request_real = request_tuple[0]  # type: ignore[index]
+                    request_real = req_tuple[0]
                     num_tokens_to_compute = (
                         request_real.num_computed_tokens
                         + scheduler_output.num_scheduled_tokens[req_id]
@@ -317,7 +369,14 @@ class MooncakeStoreScheduler:
                         self._block_size,
                         load_spec=load_spec,
                         skip_save=is_consumer,
-                        block_hashes=request_real.block_hashes,
+                        block_hashes=self._request_hashes_for_meta(
+                            request_real, load_spec
+                        ),
+                        is_last_chunk=self._is_last_prefill_chunk(request_tracker),
+                        max_save_tokens=self._max_save_tokens(
+                            request_real,
+                            load_spec,
+                        ),
                     )
                 else:
                     # Decode/chunked request
@@ -358,7 +417,9 @@ class MooncakeStoreScheduler:
                         self._block_size,
                         load_spec=None,
                         skip_save=False,
-                        block_hashes=unfinished_req.block_hashes,
+                        block_hashes=self._publishable_hashes(unfinished_req),
+                        is_last_chunk=self._is_last_prefill_chunk(request_tracker),
+                        max_save_tokens=self._max_save_tokens(unfinished_req),
                     )
 
                 if req_meta is not None:
@@ -387,7 +448,10 @@ class MooncakeStoreScheduler:
                     self._block_size,
                     load_spec=load_spec,
                     skip_save=None,
-                    block_hashes=unfinished_req.block_hashes,
+                    block_hashes=self._request_hashes_for_meta(
+                        unfinished_req, load_spec
+                    ),
+                    max_save_tokens=None,
                 )
                 if req_meta is not None:
                     meta.add_request(req_meta)
@@ -481,6 +545,45 @@ class MooncakeStoreScheduler:
                 continue
             self._pinned_saves[store_job_id] = (block_ids, self._num_workers)
             pool.touch([pool.blocks[block_id] for block_id in block_ids])
+
+    def capture_finished_eagle_save(
+        self,
+        request: Request,
+        block_ids: tuple[list[int], ...],
+    ) -> bool:
+        """Capture the final publishable chunk under successor-aware hashing.
+
+        With ``use_eagle_prefix_cache_hashing`` the final chunk's successor
+        hash only becomes known at request finish, so its save meta is
+        captured here and emitted with the next step's connector metadata
+        (drained via ``self._pending_finished_saves``). Returns True when a
+        save was captured, in which case the caller should delay freeing the
+        request's blocks so the deferred store job can still read them.
+        """
+        if self.kv_role == "kv_consumer" or not self.use_eagle_prefix_cache_hashing:
+            return False
+        tracker = self._request_trackers.get(request.request_id)
+        # Missing tracker can happen when the request is aborted before the
+        # connector observes the normal finished lifecycle or is preempted
+        # before finishing.
+        if tracker is None:
+            return False
+        tracker.token_len = min(
+            request.num_tokens,
+            request.num_publishable_block_hashes * self._hash_block_size,
+        )
+        tracker.allocated_block_ids = tuple(group.copy() for group in block_ids)
+        req_meta = ReqMeta.from_request_tracker(
+            tracker,
+            self._block_size,
+            block_hashes=self._publishable_hashes(request),
+            is_last_chunk=True,
+            max_save_tokens=self._max_save_tokens(request),
+        )
+        if req_meta is None:
+            return False
+        self._pending_finished_saves[request.request_id] = req_meta
+        return True
 
     def register_finished_partial_tail(
         self,

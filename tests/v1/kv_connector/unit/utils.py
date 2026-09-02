@@ -530,6 +530,7 @@ def make_nixl_scheduler(
         block_size=16,
         mamba_enabled=has_mamba,
     )
+    sched.use_eagle_prefix_cache_hashing = False
 
     if heartbeat:
         sched._heartbeat_by_engine = {}
@@ -592,6 +593,7 @@ def make_nixl_push_scheduler(
         block_size=16,
         mamba_enabled=has_mamba,
     )
+    sched.use_eagle_prefix_cache_hashing = False
 
     # vllm_config is consulted for parallel_config.tensor_parallel_size.
     vllm_config = MagicMock()

@@ -125,6 +125,10 @@ class MooncakeStoreKVEvents(KVConnectorKVEvents):
 class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
     """KV connector using MooncakeDistributedStore as shared KV pool."""
 
+    @property
+    def supports_eagle_prefix_cache_hashing(self) -> bool:
+        return True
+
     @staticmethod
     def _validate_kv_cache_config(
         vllm_config: VllmConfig, kv_cache_config: KVCacheConfig
@@ -189,6 +193,13 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
             )
         else:
             self.connector_worker = MooncakeStoreWorker(vllm_config, kv_cache_config)
+
+    def set_eagle_prefix_cache_hashing(self, enabled: bool) -> None:
+        super().set_eagle_prefix_cache_hashing(enabled)
+        if self.connector_scheduler is not None:
+            self.connector_scheduler.use_eagle_prefix_cache_hashing = enabled
+        if self.connector_worker is not None:
+            self.connector_worker.use_eagle_prefix_cache_hashing = enabled
 
     def shutdown(self):
         """Release connector resources on teardown.
@@ -261,8 +272,13 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         request: Request,
         block_ids: tuple[list[int], ...],
     ) -> tuple[bool, dict[str, Any] | None]:
-        # An in-flight store job holds its own reference on the blocks it reads,
-        # so a finishing request never has to defer freeing them.
+        # Successor-aware EAGLE hashing defers the final publishable chunk's
+        # save to the next step (its successor hash is only known now), so the
+        # blocks must outlive the request until that store job pins them.
+        if self.connector_scheduler.capture_finished_eagle_save(request, block_ids):
+            return True, None
+        # Otherwise: an in-flight store job holds its own reference on the
+        # blocks it reads, so a finishing request never has to defer freeing.
         return False, None
 
     def register_finished_partial_tail(

@@ -506,9 +506,7 @@ class VocabParallelEmbedding(PluggableLayer):
             # (indexSelectSmallIndex: srcIndex < srcSelectDimSize). Mask them
             # to index 0 and zero their output rows, mirroring the tp>1 path;
             # such positions are discarded downstream by rejection sampling.
-            input_mask = (input_ < 0) | (
-                input_ >= self.num_embeddings_per_partition
-            )
+            input_mask = (input_ < 0) | (input_ >= self.num_embeddings_per_partition)
             masked_input = input_.masked_fill(input_mask, 0)
             output = self.quant_method.embedding(self, masked_input.long())
             output.masked_fill_(input_mask.unsqueeze(-1), 0)

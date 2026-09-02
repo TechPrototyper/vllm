@@ -523,6 +523,7 @@ class KVCacheStoreSendingThread(KVTransferThread):
         enable_group_semantics: bool = False,
         supports_group_ids: bool = False,
         record_operation: Callable[..., None] | None = None,
+        use_eagle_prefix_cache_hashing: bool = False,
     ):
         super().__init__(
             store,
@@ -537,6 +538,7 @@ class KVCacheStoreSendingThread(KVTransferThread):
         self.group_put_steps = group_put_steps
         self.coord = coord
         self.kv_role = kv_role
+        self.use_eagle_prefix_cache_hashing = use_eagle_prefix_cache_hashing
         # req_id -> ids of its store jobs that are still queued or running.
         # Keying by store_job_id, which never repeats for the engine's lifetime,
         # rather than counting jobs per request id makes the ledger immune to id
@@ -972,6 +974,7 @@ class KVCacheStoreSendingThread(KVTransferThread):
                 token_len,
                 save_start,
                 num_prompt_tokens=req_meta.num_prompt_tokens,
+                apply_eagle_drop=not self.use_eagle_prefix_cache_hashing,
             )
 
             starts: list[int] = []
@@ -1532,6 +1535,7 @@ class MooncakeStoreWorker:
             and not self.can_put
         )
         self.cache_config = vllm_config.cache_config
+        self.use_eagle_prefix_cache_hashing = False
         self.block_size, self.hash_block_size = resolve_kv_cache_block_sizes(
             kv_cache_config, vllm_config
         )
@@ -1937,6 +1941,7 @@ class MooncakeStoreWorker:
                 enable_group_semantics=self.enable_group_semantics,
                 supports_group_ids=self._supports_group_ids,
                 record_operation=self._record_kv_connector_operation,
+                use_eagle_prefix_cache_hashing=self.use_eagle_prefix_cache_hashing,
             )
             self.kv_send_thread.start()
 
@@ -2119,12 +2124,18 @@ class MooncakeStoreWorker:
         if not block_hashes or token_len <= 0:
             return MooncakeLookupResult(0)
 
+        apply_eagle_drop = not self.use_eagle_prefix_cache_hashing
+
         # Build per-(group, hash) candidate keys expanded across rank namespaces.
         # candidate_meta stores the (group, hash_bytes) for key slice.
         candidate_keys: list[str] = []
         candidate_meta: list[tuple[int, bytes]] = []
         fine_grained = self.coord.enable_partial_hash_hits
-        lookup_masks = None if fine_grained else self.coord.lookup_mask(token_len)
+        lookup_masks = (
+            None
+            if fine_grained
+            else self.coord.lookup_mask(token_len, apply_eagle_drop=apply_eagle_drop)
+        )
         for g_idx, db in enumerate(self.token_dbs):
             spec_block_size = db.block_size
             key_prefixes = self._lookup_key_prefixes[g_idx]
@@ -2198,6 +2209,7 @@ class MooncakeStoreWorker:
             block_hashes,
             token_len,
             cached_block_pool,
+            apply_eagle_drop=apply_eagle_drop,
         )
         if hit_length >= num_tokens:
             usable_length = self.coord.align_lookup_length(num_tokens - 1)
@@ -2207,6 +2219,7 @@ class MooncakeStoreWorker:
                 block_hashes,
                 usable_length,
                 cached_block_pool,
+                apply_eagle_drop=apply_eagle_drop,
             )
         return MooncakeLookupResult(
             hit_length,
