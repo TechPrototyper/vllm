@@ -8,6 +8,8 @@ from functools import partial
 from typing import ClassVar
 
 import numpy as np
+import os
+
 import torch
 from flashinfer import (
     BatchAttentionWithAttentionSinkWrapper,
@@ -96,6 +98,23 @@ FP8_DTYPE = current_platform.fp8_dtype()
 FP4_DTYPE = torch.uint8
 
 logger = init_logger(__name__)
+
+# Experimental: lift FlashInfer's empirical NVFP4 split-KV gate
+# (flashinfer 6dc2c589). Three independent negatives on current sm120
+# (kernel-level A/B ladder, e2e needle battery, throughput benchmark —
+# vllm#46329 discussion 2026-09-03) could not reproduce the corruption
+# the gate guards against. Off by default until the root cause is
+# confirmed resolved; mirrors maxpla3's flag semantics.
+if os.environ.get("VLLM_NVFP4_KV_SPLIT_KV", "0") == "1":
+    import flashinfer.prefill as _fi_prefill
+
+    _fi_prefill._nvfp4_kv_requires_disabled_split_kv = (
+        lambda kv_data_type: False
+    )
+    logger.warning_once(
+        "VLLM_NVFP4_KV_SPLIT_KV=1: FlashInfer NVFP4 split-KV gate lifted "
+        "(experimental)."
+    )
 
 
 def _vllm_nvfp4_kv_vosplit_requested() -> bool:
